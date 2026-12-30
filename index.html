@@ -76,6 +76,7 @@ header h2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:
 .ln{display:flex;align-items:flex-end;gap:6px}
 .msg p{padding:8px 12px;border-radius:12px;background:var(--theirs);white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
 .msg time{font-size:11px;color:var(--sub);white-space:nowrap}
+.unread{font-size:12px;font-weight:700;line-height:1.4;color:var(--main);margin-right:-2px}
 .mine{align-self:flex-end}.mine .ln{flex-direction:row-reverse}.mine p{background:var(--mine)}
 .msg p.gone{background:none;border:1px solid var(--line);color:var(--sub);font-size:14px}
 .more{min-height:32px;width:28px!important;color:var(--sub)!important;margin:0 -4px}.more svg{width:18px!important;height:18px!important}
@@ -578,6 +579,7 @@ async function main(){
   }
   function drawMsgs(force){
     const stick = force || atBottom(), r = room(), out = []; let day = '';
+    const seen = r?.seenAt?.[otherId(r)]?.toMillis() || 0;   // 상대가 마지막으로 읽은 메시지 시각
     docs.forEach(d => {
       const m = d.data({serverTimestamps:'estimate'}), at = m.createdAt.toDate(), mine = m.uid === me.uid;
       const dd = at.toLocaleDateString('ko-KR', {year:'numeric', month:'long', day:'numeric', weekday:'short'});
@@ -586,11 +588,24 @@ async function main(){
       if (!mine) row.append(el('div', 'name', nameOf(r, m.uid)));
       ln.append(m.deleted ? el('p', 'gone', '메시지가 삭제되었습니다') : m.image ? photo(d.id, m) : el('p', '', m.text));
       const wait = d.metadata.hasPendingWrites; ln.append(el('time', '', wait ? '전송 중' : clock(at)));
+      if (mine && !m.deleted && !wait && m.createdAt.toMillis() > seen) { const n = el('span', 'unread', '1'); n.title = '아직 읽지 않음'; ln.append(n); }
       if (mine && !m.deleted && !wait) { const x = el('button', 'icon more'); x.type = 'button'; x.innerHTML = DOTS; x.setAttribute('aria-label', '메시지 삭제'); x.title = '메시지 삭제'; x.onclick = () => remove(d.id, m); ln.append(x); }
       row.append(ln); out.push(row);
     });
     $('msgs').replaceChildren(...out); if (stick) toBottom();
+    markRead();
   }
+  // 채팅이 실제로 보일 때만 읽음 처리 (메모장이 덮여 있으면 제외)
+  let marked = '';
+  function markRead(){
+    const r = room(); if (!r || document.hidden || !$('memo').hidden || $('chat').hidden) return;
+    const last = docs.findLast(d => d.data().uid !== me.uid); if (!last) return;
+    const at = last.data({serverTimestamps:'estimate'}).createdAt, key = r.id + last.id;
+    if (marked === key || at.toMillis() <= (r.seenAt?.[me.uid]?.toMillis() || 0)) return;
+    marked = key;
+    F.updateDoc(roomRef(r.id), {['seenAt.' + me.uid]:at}).catch(e => { console.error(e); if (e.code !== 'permission-denied') marked = ''; });
+  }
+  $('memoX').addEventListener('click', () => { if (me && current) markRead(); });
   async function remove(id, m){
     const rid = current;
     if (!await ask({title:'메시지를 삭제할까요?', text:'상대 화면에서도 "메시지가 삭제되었습니다"로 바뀌고, 되돌릴 수 없어요.', ok:'삭제'})) return;

@@ -74,6 +74,14 @@ service cloud.firestore {
         && after().names.diff(before().names).affectedKeys().hasOnly([uid()])
         && okName(after().names[uid()]);
 
+      // 읽음 표시: 내가 읽은 시각만
+      allow update: if request.auth != null
+        && uid() in before().members
+        && changed().hasOnly(['seenAt'])
+        && after().seenAt.diff(before().get('seenAt', {})).affectedKeys().hasOnly([uid()])
+        && after().seenAt[uid()] is timestamp
+        && after().seenAt[uid()] <= request.time;
+
       // 채팅방 나가기
       allow update: if request.auth != null
         && uid() in before().members
