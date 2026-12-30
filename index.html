@@ -10,6 +10,9 @@
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <title>study note</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
 <script>
 // 화면이 그려지기 전에 테마를 적용 (system | light | dark)
 var sysDark = matchMedia('(prefers-color-scheme: dark)');
@@ -167,6 +170,11 @@ dialog form{display:flex;flex-direction:column;gap:14px}dialog .row{justify-cont
           <label><input type="radio" name="theme" value="dark"><span>다크</span></label>
         </div>
       </div>
+      <div class="card" id="pushCard" hidden>
+        <h3>알림</h3>
+        <p class="sub" id="pushNote"></p>
+        <button class="line" id="pushBtn" disabled>알림 켜기</button>
+      </div>
       <div class="card"><button class="danger" id="logout">로그아웃</button></div>
     </div>
   </section>
@@ -286,6 +294,7 @@ async function shrink(file){
   } finally { URL.revokeObjectURL(url); }
 }
 
+const PUSH_URL = '';   // Cloudflare Worker 주소. 비어 있으면 알림 기능이 숨겨짐
 const V = 'https://www.gstatic.com/firebasejs/12.0.0/';
 async function main(){
   if (typeof firebaseConfig === 'undefined') return fatal('config.js가 없거나 내용이 잘못됐어요. Firebase 설정값을 config.js에 붙여넣어 주세요.');
@@ -360,12 +369,12 @@ async function main(){
   function leave(){
     [stopRooms, stopMsgs, stopMe, stopCode].forEach(f => f?.());
     stopRooms = stopMsgs = stopMe = stopCode = undefined;
-    clearMemo(); me = current = myCode = null; rooms = []; docs = []; nicks = {}; codeOn = false; firstLoad = true; photos.clear();
+    clearMemo(); dropPush(); me = current = myCode = null; rooms = []; docs = []; nicks = {}; codeOn = false; firstLoad = true; photos.clear();
     $('msgs').replaceChildren(); $('list').replaceChildren(); $('text').value = ''; $('code').textContent = '';
     mode(false); show('auth');
   }
   const myName = () => (me.displayName || '이름 없음').slice(0, 20);
-  function enter(u){ if (me?.uid === u.uid) return; me = u; watchMe(); watchRooms(); }
+  function enter(u){ if (me?.uid === u.uid) return; me = u; watchMe(); watchRooms(); syncPush(); }
 
   // ---------- 채팅 목록 ----------
   const otherId = r => r.members.find(x => x !== me.uid) || Object.keys(r.names || {}).find(x => x !== me.uid);
@@ -462,7 +471,7 @@ async function main(){
   // ---------- 마이페이지 ----------
   $('goMe').onclick = () => {
     $('myEmail').textContent = me.email; $('pwUser').value = me.email; $('myName').value = me.displayName || '';
-    $('pwOld').value = $('pwNew').value = ''; $('pwErr').hidden = true; show('mypage');
+    $('pwOld').value = $('pwNew').value = ''; $('pwErr').hidden = true; show('mypage'); drawPush();
   };
   $('nameForm').onsubmit = async ev => {
     ev.preventDefault(); const name = $('myName').value.trim(); if (!name) return;
@@ -487,6 +496,50 @@ async function main(){
     if (btn) btn.disabled = false;
   };
   $('logout').onclick = async () => { if (await ask({title:'로그아웃할까요?', ok:'로그아웃'})) A.signOut(auth); };
+
+  // ---------- 아이폰 알림 ----------
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  let pushReg = null, pushKey = null;
+  async function api(path, body){
+    const token = await me.getIdToken();
+    const res = await fetch(PUSH_URL + path, {method:'POST', keepalive:true, headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    if (!res.ok) throw new Error(path + ' ' + res.status);
+  }
+  const notify = rid => { if (PUSH_URL) api('/notify', {room:rid}).catch(e => console.error(e)); };
+  const localSub = async () => (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription()) || null;
+  async function saveSub(sub){ await api('/sub', {endpoint:sub.endpoint}); try { localStorage.setItem('push', me.uid + sub.endpoint); } catch (e) {} }
+  // 알림 주소가 바뀌었으면 다시 등록
+  async function syncPush(){
+    if (!PUSH_URL || !isIOS) return;
+    try { const sub = await localSub(); let was; try { was = localStorage.getItem('push'); } catch (e) {} if (sub && me && was !== me.uid + sub.endpoint) await saveSub(sub); } catch (e) { console.error(e); }
+  }
+  const dropPush = async () => { try { await (await localSub())?.unsubscribe(); localStorage.removeItem('push'); } catch (e) { console.error(e); } };
+  async function drawPush(){
+    $('pushCard').hidden = !PUSH_URL || !isIOS; if ($('pushCard').hidden) return;
+    const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    $('pushBtn').hidden = !can; $('pushBtn').disabled = true;
+    if (!can) return void ($('pushNote').textContent = 'Safari에서 공유 → 홈 화면에 추가한 뒤, 홈 화면의 study note 아이콘으로 열면 알림을 켤 수 있어요. (iOS 16.4 이상)');
+    if (Notification.permission === 'denied') return void ($('pushNote').textContent = '알림이 차단돼 있어요. 아이폰 설정 → 알림 → study note에서 허용해 주세요.');
+    try {
+      pushReg ||= await navigator.serviceWorker.register('sw.js');
+      if (!pushKey) { const res = await fetch(PUSH_URL + '/key'); if (!res.ok) throw new Error('key ' + res.status); pushKey = (await res.text()).trim(); }
+      const on = !!await pushReg.pushManager.getSubscription();
+      $('pushBtn').textContent = on ? '알림 끄기' : '알림 켜기'; $('pushBtn').disabled = false;
+      $('pushNote').textContent = on ? '알림이 켜져 있어요. 이름과 대화 내용은 알림에 나오지 않아요.' : '새 메시지가 오면 "새 노트가 있어요"라고만 알려줘요.';
+    } catch (e) { console.error(e); $('pushNote').textContent = '알림 서버에 연결하지 못했어요. 잠시 후 다시 열어 주세요.'; }
+  }
+  $('pushBtn').onclick = async () => {
+    const off = $('pushBtn').textContent === '알림 끄기'; $('pushBtn').disabled = true;
+    try {
+      if (off) await dropPush();
+      else if (await Notification.requestPermission() === 'granted') {
+        await navigator.serviceWorker.ready;
+        await saveSub(await pushReg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:Uint8Array.from(atob(pushKey.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))}));
+        toast('알림을 켰어요.');
+      }
+    } catch (e) { console.error(e); if (!off) await dropPush(); toast('알림 설정에 실패했어요. 다시 시도해 주세요.'); }
+    drawPush();
+  };
 
   // ---------- 채팅창 ----------
   function drawHead(){
@@ -557,7 +610,7 @@ async function main(){
     const b = F.writeBatch(db);
     b.set(F.doc(F.collection(db, 'rooms', rid, 'messages')), {uid:me.uid, text, createdAt:F.serverTimestamp()});
     b.update(roomRef(rid), {lastText:text.slice(0, 80), lastAt:F.serverTimestamp()});
-    try { await b.commit(); }
+    try { await b.commit(); notify(rid); }
     catch (e) { why(e, '전송하지 못했어요. 다시 시도해 주세요.'); if (current === rid && !$('text').value) { $('text').value = text; grow(); } }
   };
   $('pick').onclick = () => { picking = true; $('file').click(); };
@@ -571,7 +624,7 @@ async function main(){
       b.set(ref, {uid:me.uid, text:'', image, createdAt:F.serverTimestamp()});
       b.set(F.doc(db, 'rooms', rid, 'images', ref.id), {uid:me.uid, data:p.data});
       b.update(roomRef(rid), {lastText:'사진을 보냈습니다', lastAt:F.serverTimestamp()});
-      try { await b.commit(); } catch (e) { why(e, '사진을 보내지 못했어요. 다시 시도해 주세요.'); break; }
+      try { await b.commit(); notify(rid); } catch (e) { why(e, '사진을 보내지 못했어요. 다시 시도해 주세요.'); break; }
     }
     $('pick').disabled = false;
   };
