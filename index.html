@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="둘이톡">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>둘이톡</title>
+<style>
+:root{--bg:#f3f5f1;--card:#fff;--ink:#1d2a24;--sub:#5f6e66;--line:#dbe1da;--main:#1f6b4f;--on:#fff;--err:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#131a17;--card:#1f2824;--ink:#e8eeea;--sub:#9daba3;--line:#334039;--main:#7fd1ae;--on:#0d2018;--err:#ffb4ab}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"Apple SD Gothic Neo",sans-serif}
+#app{position:fixed;left:0;right:0;top:0;height:100%;max-width:640px;margin:auto}
+section{height:100%;display:flex;flex-direction:column}
+button,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;border:0;border-radius:12px;padding:8px 16px;background:var(--main);color:var(--on);font-weight:600;cursor:pointer}
+button{white-space:nowrap;flex-shrink:0}
+#text{min-width:0;flex:1}
+button:disabled{opacity:.45}
+button.plain{background:none;color:var(--main);padding:8px}
+input,textarea{width:100%;border:1px solid var(--line);border-radius:12px;padding:11px 14px;background:var(--card)}
+:focus-visible{outline:2px solid var(--main);outline-offset:1px}
+h1{margin:0;font-size:28px}h2{margin:0;font-size:18px}
+#auth{overflow:auto;padding:calc(48px + env(safe-area-inset-top)) 24px 24px}
+form.stack{display:flex;flex-direction:column;gap:14px;margin-top:24px}
+label{display:block;font-size:14px;color:var(--sub)}label input{margin-top:4px;color:var(--ink)}
+header{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid var(--line);background:var(--card)}
+header h2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list{flex:1;overflow:auto}
+.room{display:block;width:100%;text-align:left;background:none;color:var(--ink);border-radius:0;border-bottom:1px solid var(--line);padding:14px 16px;font-weight:400}
+.room b,.room span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.room span{color:var(--sub);font-size:14px}
+.hint{color:var(--sub);padding:24px 16px;margin:0}
+.bar{padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:flex;gap:8px}.bar button{flex:1}
+#msgs{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:12px;display:flex;flex-direction:column;gap:6px}
+.day{align-self:center;color:var(--sub);font-size:12px;margin:8px}
+.msg{display:flex;align-items:flex-end;gap:6px;max-width:84%}
+.msg p{margin:0;padding:8px 12px;border-radius:16px 16px 16px 4px;background:var(--card);white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.msg time{font-size:11px;color:var(--sub);white-space:nowrap}
+.mine{align-self:flex-end;flex-direction:row-reverse}.mine p{background:var(--main);color:var(--on);border-radius:16px 16px 4px 16px}
+#invite{padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;font-size:14px}#invite span{flex:1}
+#send{display:flex;gap:8px;align-items:flex-end;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+.typing #send{padding-bottom:8px}
+#text{resize:none;height:46px;max-height:120px;background:var(--bg)}
+#toast{position:absolute;left:16px;right:16px;bottom:90px;padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);text-align:center}
+#authErr{color:var(--err);margin:0;font-size:14px}
+</style>
+</head>
+<body>
+<div id="app">
+  <p id="loading" class="hint" role="status">불러오는 중…</p>
+
+  <section id="auth" hidden>
+    <h1>둘이톡</h1>
+    <p id="authInfo" style="margin:4px 0;color:var(--sub)"></p>
+    <form id="authForm" class="stack">
+      <label id="nameRow" hidden>이름<input id="name" autocomplete="nickname" maxlength="20"></label>
+      <label>이메일<input id="email" type="email" autocomplete="username" autocapitalize="none" required></label>
+      <label>비밀번호<input id="pw" type="password" autocomplete="current-password" minlength="6" required></label>
+      <p id="authErr" role="alert" hidden></p>
+      <button id="authGo">로그인</button>
+      <button type="button" class="plain" id="swap">처음이에요, 회원가입</button>
+      <button type="button" class="plain" id="reset">비밀번호 재설정 메일 받기</button>
+    </form>
+  </section>
+
+  <section id="rooms" hidden>
+    <header><h2>채팅</h2><button class="plain" id="logout">로그아웃</button></header>
+    <div id="list"></div>
+    <div class="bar"><button id="newRoom">새 1:1 채팅방 만들기</button></div>
+  </section>
+
+  <section id="chat" hidden>
+    <header><button class="plain" id="back" aria-label="채팅 목록으로">‹ 목록</button><h2 id="title"></h2></header>
+    <div id="invite" hidden><span>아직 혼자예요. 초대 링크를 상대에게 보내세요.</span><button id="share">링크 공유</button></div>
+    <div id="msgs" role="log" aria-label="대화 내용"></div>
+    <form id="send">
+      <textarea id="text" rows="1" maxlength="2000" placeholder="메시지 입력" aria-label="메시지 입력"></textarea>
+      <button id="sendBtn" disabled>전송</button>
+    </form>
+  </section>
+  <div id="toast" role="status" hidden></div>
+</div>
+
+<script src="config.js"></script>
+<script type="module">
+const $ = id => document.getElementById(id);
+const show = id => ['loading','auth','rooms','chat'].forEach(x => $(x).hidden = x !== id);
+const fatal = t => { $('loading').textContent = t; show('loading'); };
+
+let toastTimer;
+function toast(t){ $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 3500); }
+
+// iOS 키보드가 올라와도 입력창이 가려지지 않게 화면 높이를 맞춤
+const vv = window.visualViewport;
+function fit(){
+  const near = atBottom();
+  $('app').style.height = vv.height + 'px';
+  $('app').style.top = vv.offsetTop + 'px';
+  $('app').classList.toggle('typing', window.innerHeight - vv.height > 120);
+  if (near) toBottom();
+}
+const atBottom = () => { const m = $('msgs'); return m.scrollHeight - m.scrollTop - m.clientHeight < 80; };
+const toBottom = () => { $('msgs').scrollTop = $('msgs').scrollHeight; };
+if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+
+const V = 'https://www.gstatic.com/firebasejs/12.0.0/';
+async function main(){
+  if (typeof firebaseConfig === 'undefined') return fatal('config.js가 없거나 내용이 잘못됐어요. Firebase 설정값을 config.js에 붙여넣어 주세요.');
+  let A, F, auth, db;
+  try {
+    const [app, a, f] = await Promise.all([import(V+'firebase-app.js'), import(V+'firebase-auth.js'), import(V+'firebase-firestore.js')]);
+    A = a; F = f;
+    const inst = app.initializeApp(firebaseConfig);
+    auth = A.getAuth(inst); auth.languageCode = 'ko'; db = F.getFirestore(inst);
+  } catch (e) { console.error(e); return fatal('연결하지 못했어요. 인터넷과 config.js를 확인한 뒤 새로고침해 주세요.'); }
+
+  let me = null, signup = false, busy = false, rooms = [], current = null, stopRooms, stopMsgs, firstLoad = true;
+  const invited = () => (location.hash.match(/^#join=([A-Za-z0-9]{20})$/) || [])[1];
+
+  // ---------- 로그인 ----------
+  function mode(s){
+    signup = s;
+    $('nameRow').hidden = !s; $('name').required = s;
+    $('authGo').textContent = s ? '회원가입' : '로그인';
+    $('swap').textContent = s ? '이미 계정이 있어요, 로그인' : '처음이에요, 회원가입';
+    $('pw').autocomplete = s ? 'new-password' : 'current-password';
+    $('reset').hidden = s; $('authErr').hidden = true;
+  }
+  const errs = {
+    'auth/invalid-credential':'이메일 또는 비밀번호가 맞지 않아요.',
+    'auth/email-already-in-use':'이미 가입된 이메일이에요. 로그인해 주세요.',
+    'auth/weak-password':'비밀번호를 6자 이상으로 정해 주세요.',
+    'auth/invalid-email':'이메일 주소를 확인해 주세요.',
+    'auth/too-many-requests':'시도가 너무 많아요. 잠시 후 다시 해 주세요.',
+    'auth/network-request-failed':'인터넷 연결을 확인해 주세요.',
+    'auth/operation-not-allowed':'Firebase에서 이메일/비밀번호 로그인을 켜 주세요.',
+    'auth/configuration-not-found':'Firebase에서 Authentication을 시작해 주세요.'
+  };
+  const authErr = e => { $('authErr').textContent = errs[e.code] || '문제가 생겼어요. (' + (e.code || e.message) + ')'; $('authErr').hidden = false; };
+  $('swap').onclick = () => mode(!signup);
+  $('authForm').onsubmit = async ev => {
+    ev.preventDefault(); $('authErr').hidden = true;
+    const email = $('email').value.trim(), pw = $('pw').value, name = $('name').value.trim();
+    if (signup && !name) return authErr({message:'이름을 입력해 주세요'});
+    busy = true; $('authGo').disabled = true;
+    try {
+      if (signup) { const c = await A.createUserWithEmailAndPassword(auth, email, pw); await A.updateProfile(c.user, {displayName:name}); }
+      else await A.signInWithEmailAndPassword(auth, email, pw);
+      $('pw').value = '';
+    } catch (e) { authErr(e); }
+    busy = false; $('authGo').disabled = false;
+    if (auth.currentUser) enter(auth.currentUser);
+  };
+  $('reset').onclick = async () => {
+    const email = $('email').value.trim();
+    if (!email) return authErr({code:'auth/invalid-email'});
+    try { await A.sendPasswordResetEmail(auth, email); toast('가입된 이메일이라면 재설정 메일이 도착해요.'); } catch (e) { authErr(e); }
+  };
+  $('logout').onclick = () => A.signOut(auth);
+  A.onAuthStateChanged(auth, u => { if (busy) return; u ? enter(u) : leave(); });
+
+  function leave(){
+    stopRooms?.(); stopMsgs?.(); me = current = null; rooms = []; firstLoad = true;
+    $('msgs').replaceChildren(); $('list').replaceChildren(); $('text').value = '';
+    $('authInfo').textContent = invited() ? '초대를 받았어요. 로그인하면 채팅방에 들어가요.' : '두 사람만의 채팅방';
+    mode(!!invited()); show('auth');
+  }
+
+  // ---------- 채팅방 ----------
+  const myName = () => (me.displayName || '이름 없음').slice(0, 20);
+  async function enter(u){
+    if (me?.uid === u.uid) return;
+    me = u;
+    const id = invited();
+    if (id) { firstLoad = false; await join(id); if (me !== u) return; }
+    watchRooms();
+  }
+  async function join(id){
+    const ref = F.doc(db, 'rooms', id);
+    try { await F.getDoc(ref); }            // 이미 들어와 있는 방이면 읽을 수 있음
+    catch (e) {
+      if (e.code !== 'permission-denied') { show('rooms'); return toast('연결이 불안정해요. 링크를 다시 열어 주세요.'); }
+      try { await F.updateDoc(ref, {members: F.arrayUnion(me.uid), ['names.' + me.uid]: myName()}); }
+      catch (e2) { console.error(e2); history.replaceState(null, '', location.pathname); show('rooms'); return toast('들어갈 수 없는 방이에요. 인원이 찼거나 링크가 잘못됐어요.'); }
+    }
+    history.replaceState(null, '', location.pathname);
+    open(id);
+  }
+  function watchRooms(){
+    stopRooms?.();
+    stopRooms = F.onSnapshot(F.query(F.collection(db, 'rooms'), F.where('members', 'array-contains', me.uid)), s => {
+      rooms = s.docs.map(d => ({id:d.id, ...d.data({serverTimestamps:'estimate'})})).sort((a, b) => (b.lastAt?.toMillis() || 0) - (a.lastAt?.toMillis() || 0));
+      drawRooms(); drawHead();
+      if (firstLoad) { firstLoad = false; rooms.length === 1 ? open(rooms[0].id) : show('rooms'); }
+      else if (!current) show('rooms');
+    }, e => { console.error(e); show(current ? 'chat' : 'rooms'); toast(e.code === 'permission-denied' ? '접근이 거부됐어요. Firestore 규칙을 확인해 주세요.' : '채팅방을 불러오지 못했어요. 새로고침해 주세요.'); });
+  }
+  const other = r => r.members.filter(x => x !== me.uid).map(x => r.names?.[x] || '이름 없음').join(', ') || '상대를 기다리는 중';
+  function drawRooms(){
+    if (!rooms.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = '아직 채팅방이 없어요. 방을 만들고 초대 링크를 보내세요.'; return $('list').replaceChildren(p); }
+    $('list').replaceChildren(...rooms.map(r => {
+      const b = document.createElement('button'), n = document.createElement('b'), t = document.createElement('span');
+      b.className = 'room'; n.textContent = other(r); t.textContent = r.lastText || '아직 메시지가 없어요'; b.append(n, t); b.onclick = () => open(r.id); return b;
+    }));
+  }
+  function drawHead(){
+    const r = rooms.find(x => x.id === current); if (!r) return;
+    $('title').textContent = other(r); $('invite').hidden = r.members.length >= r.maxMembers;
+  }
+  $('newRoom').onclick = async () => {
+    $('newRoom').disabled = true;
+    try {
+      const ref = F.doc(F.collection(db, 'rooms'));
+      await F.setDoc(ref, {members:[me.uid], names:{[me.uid]:myName()}, maxMembers:2, lastText:'', lastAt:F.serverTimestamp()});
+      open(ref.id);
+    } catch (e) { console.error(e); toast('방을 만들지 못했어요. Firestore 규칙과 연결을 확인해 주세요.'); }
+    $('newRoom').disabled = false;
+  };
+  $('share').onclick = async () => {
+    const url = location.origin + location.pathname + '#join=' + current;
+    try { if (navigator.share) await navigator.share({title:'둘이톡 초대', url}); else { await navigator.clipboard.writeText(url); toast('초대 링크를 복사했어요.'); } }
+    catch (e) { if (e.name !== 'AbortError') prompt('이 링크를 복사해 주세요', url); }
+  };
+  $('back').onclick = () => { stopMsgs?.(); current = null; $('text').blur(); show('rooms'); };
+
+  // ---------- 메시지 ----------
+  function open(id){
+    stopMsgs?.(); current = id; $('msgs').replaceChildren(); $('title').textContent = ''; $('invite').hidden = true;
+    $('text').value = ''; grow(); drawHead(); show('chat');
+    let first = true;
+    stopMsgs = F.onSnapshot(F.query(F.collection(db, 'rooms', id, 'messages'), F.orderBy('createdAt'), F.limitToLast(200)), {includeMetadataChanges:true}, s => {
+      const stick = first || atBottom(); first = false; let day = '';
+      const out = [];
+      s.docs.forEach(d => {
+        const m = d.data({serverTimestamps:'estimate'}), at = m.createdAt.toDate();
+        const dd = at.toLocaleDateString('ko-KR', {year:'numeric', month:'long', day:'numeric', weekday:'short'});
+        if (dd !== day) { day = dd; const x = document.createElement('div'); x.className = 'day'; x.textContent = dd; out.push(x); }
+        const row = document.createElement('div'), p = document.createElement('p'), t = document.createElement('time');
+        row.className = 'msg' + (m.uid === me.uid ? ' mine' : ''); p.textContent = m.text;
+        t.textContent = d.metadata.hasPendingWrites ? '전송 중' : at.toLocaleTimeString('ko-KR', {hour:'numeric', minute:'2-digit'});
+        row.append(p, t); out.push(row);
+      });
+      $('msgs').replaceChildren(...out); if (stick) toBottom();
+    }, e => { console.error(e); toast('메시지를 불러오지 못했어요. 새로고침해 주세요.'); });
+  }
+  function grow(){ const t = $('text'); t.style.height = '46px'; t.style.height = Math.min(t.scrollHeight + 2, 120) + 'px'; $('sendBtn').disabled = !t.value.trim(); }
+  $('text').oninput = grow;
+  $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); $('send').requestSubmit(); } };
+  $('send').onsubmit = async ev => {
+    ev.preventDefault();
+    const text = $('text').value.trim(), room = current; if (!text) return;
+    $('text').value = ''; grow(); $('text').focus(); toBottom();
+    const b = F.writeBatch(db);
+    b.set(F.doc(F.collection(db, 'rooms', room, 'messages')), {uid:me.uid, text, createdAt:F.serverTimestamp()});
+    b.update(F.doc(db, 'rooms', room), {lastText:text.slice(0, 80), lastAt:F.serverTimestamp()});
+    try { await b.commit(); }
+    catch (e) { console.error(e); toast('전송하지 못했어요. 다시 시도해 주세요.'); if (current === room && !$('text').value) { $('text').value = text; grow(); } }
+  };
+  addEventListener('hashchange', () => { const id = invited(); if (id && me) join(id); });
+}
+main();
+</script>
+</body>
+</html>
