@@ -558,7 +558,7 @@ async function main(){
     try { await F.setDoc(meRef(), {nicknames:{[o]:v === r.names[o] ? '' : v}}, {merge:true}); } catch (e) { why(e, '이름을 바꾸지 못했어요. 다시 시도해 주세요.'); }
   };
   function open(id){
-    stopMsgs?.(); current = id; docs = []; photos.clear(); $('msgs').replaceChildren(); $('title').textContent = '';
+    stopMsgs?.(); current = id; marked = ''; docs = []; photos.clear(); $('msgs').replaceChildren(); $('title').textContent = '';
     $('text').value = ''; $('send').hidden = false; $('alone').hidden = true; $('rename').hidden = true; drawHead(); show('chat'); grow();
     let first = true;
     stopMsgs = F.onSnapshot(F.query(F.collection(db, 'rooms', id, 'messages'), F.orderBy('createdAt'), F.limitToLast(200)), {includeMetadataChanges:true}, s => {
@@ -605,7 +605,7 @@ async function main(){
     const at = last.data({serverTimestamps:'estimate'}).createdAt, key = r.id + last.id;
     if (marked === key || at.toMillis() <= (r.seenAt?.[me.uid]?.toMillis() || 0)) return;
     marked = key;
-    F.updateDoc(roomRef(r.id), {['seenAt.' + me.uid]:at}).catch(e => { console.error(e); if (e.code !== 'permission-denied') marked = ''; });
+    F.updateDoc(roomRef(r.id), {['seenAt.' + me.uid]:at}).catch(e => { console.error(e); if (e.code === 'permission-denied') toast('읽음 표시가 거부됐어요. Firebase에 최신 보안 규칙을 게시해 주세요.'); else marked = ''; });
   }
   $('memoX').addEventListener('click', () => { if (me && current) markRead(); });
   async function remove(id, m){
