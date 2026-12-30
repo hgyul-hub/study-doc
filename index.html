@@ -90,6 +90,7 @@ header h2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);padding:20px;width:min(360px,calc(100vw - 32px))}
 dialog::backdrop{background:#0008}
 dialog form{display:flex;flex-direction:column;gap:14px}dialog .row{justify-content:flex-end}
+#dlgImg{max-width:100%;max-height:40vh;margin:auto;border-radius:8px;object-fit:contain}
 #viewer{width:100vw;height:100%;max-width:none;max-height:none;border:0;border-radius:0;background:#000;padding:0}
 #viewer img{width:100%;height:100%;object-fit:contain;display:block}
 #viewer button{position:absolute;right:12px;top:calc(12px + env(safe-area-inset-top));background:#000a;color:#fff}
@@ -204,7 +205,7 @@ dialog form{display:flex;flex-direction:column;gap:14px}dialog .row{justify-cont
 </div>
 
 <dialog id="dlg" aria-labelledby="dlgT"><form method="dialog">
-  <h3 id="dlgT"></h3><p class="sub" id="dlgP"></p>
+  <h3 id="dlgT"></h3><p class="sub" id="dlgP"></p><img id="dlgImg" alt="보낼 사진 미리보기" hidden>
   <input id="dlgIn" maxlength="20" aria-labelledby="dlgT" autocomplete="off" hidden>
   <div class="row"><button type="button" class="line" id="dlgNo">취소</button><button id="dlgOk" value="ok"></button></div>
 </form></dialog>
@@ -225,10 +226,11 @@ let toastTimer;
 function toast(t){ $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 3500); }
 
 // 확인/입력 창. 취소하면 null
-function ask({title, text = '', ok, input}){
+function ask({title, text = '', ok, input, img}){
+  $('dlgImg').hidden = !img; if (img) $('dlgImg').src = img; else $('dlgImg').removeAttribute('src');
   $('dlgT').textContent = title; $('dlgP').textContent = text; $('dlgP').hidden = !text; $('dlgOk').textContent = ok;
   const has = input !== undefined; $('dlgIn').hidden = !has; $('dlgIn').value = input || '';
-  $('dlg').returnValue = ''; $('dlg').showModal(); (has ? $('dlgIn') : $('dlgNo')).focus();
+  $('dlg').returnValue = ''; $('dlg').showModal(); (has ? $('dlgIn') : img ? $('dlgOk') : $('dlgNo')).focus();
   return new Promise(r => $('dlg').onclose = () => r($('dlg').returnValue === 'ok' ? (has ? $('dlgIn').value.trim() : true) : null));
 }
 $('dlgNo').onclick = () => $('dlg').close('');
@@ -629,8 +631,20 @@ async function main(){
     catch (e) { why(e, '전송하지 못했어요. 다시 시도해 주세요.'); if (current === rid && !$('text').value) { $('text').value = text; grow(); } }
   };
   $('pick').onclick = () => { picking = true; $('file').click(); };
-  $('file').onchange = async () => {
-    const files = [...$('file').files], rid = current; $('file').value = '';
+  $('file').onchange = () => { const files = [...$('file').files]; $('file').value = ''; sendPhotos(files); };
+  // 입력창에 사진 붙여넣기 (글자가 함께 복사된 경우에는 글자를 붙여넣음)
+  $('text').addEventListener('paste', async ev => {
+    const c = ev.clipboardData; if (!c || c.getData('text/plain')) return;
+    const files = [...c.files].filter(f => f.type.startsWith('image/')); if (!files.length) return;
+    ev.preventDefault();
+    const rid = current, url = URL.createObjectURL(files[0]);
+    const go = await ask({title:files.length > 1 ? '사진 ' + files.length + '장을 보낼까요?' : '사진을 보낼까요?', ok:'전송', img:url});
+    URL.revokeObjectURL(url);
+    if (go && current === rid) await sendPhotos(files);
+    if ($('memo').hidden && current === rid) $('text').focus();
+  });
+  async function sendPhotos(files){
+    const rid = current; if (!rid) return;
     $('pick').disabled = true;
     for (const f of files) {
       let p; try { p = await shrink(f); } catch (e) { console.error(e); toast('이 사진은 첨부할 수 없어요. 다른 사진으로 해 주세요.'); continue; }
@@ -642,7 +656,7 @@ async function main(){
       try { await b.commit(); notify(rid); } catch (e) { why(e, '사진을 보내지 못했어요. 다시 시도해 주세요.'); break; }
     }
     $('pick').disabled = false;
-  };
+  }
 }
 main();
 </script>
