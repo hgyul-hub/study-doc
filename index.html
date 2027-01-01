@@ -68,6 +68,11 @@ header h2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:
 .menu{position:absolute;right:12px;top:calc(100% - 14px);z-index:5;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px #0003;padding:4px}
 .menu button{background:none;color:var(--err);font-weight:500}
 .item:nth-last-child(1):nth-child(n+6) .menu{top:auto;bottom:calc(100% - 14px)}
+#msgMenu{right:auto;top:auto;z-index:8;min-width:150px;display:flex;flex-direction:column}
+#msgMenu button{color:var(--ink);text-align:left}#msgMenu button.del{color:var(--err)}
+@media(hover:hover){#msgMenu button:hover{background:var(--soft)}}
+.held{filter:brightness(.88)}[data-theme=dark] .held{filter:brightness(1.3)}
+@media(hover:none){.msg{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
 .hint{color:var(--sub);padding:24px 16px}
 #msgs{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:12px;display:flex;flex-direction:column;gap:8px}
 .day{align-self:center;color:var(--sub);font-size:12px;margin:8px}
@@ -265,7 +270,7 @@ function openMemo(){
   if (!$('memo').hidden) return;
   try { const m = JSON.parse(localStorage.getItem('memo')); if (m) { $('memoT').value = m.t; $('memoB').value = m.b; } } catch (e) {}
   memoTop(); $('memo').hidden = false; $('app').inert = true;
-  document.activeElement?.blur(); ['dlg', 'viewer'].forEach(d => { if ($(d).open) $(d).close(''); });
+  document.querySelector('.menu')?.remove(); document.activeElement?.blur(); ['dlg', 'viewer'].forEach(d => { if ($(d).open) $(d).close(''); });
 }
 function closeMemo(){ $('memo').hidden = true; $('app').inert = false; }
 function clearMemo(){ closeMemo(); $('memoT').value = $('memoB').value = ''; try { localStorage.removeItem('memo'); } catch (e) {} }
@@ -394,7 +399,7 @@ async function main(){
       if (firstLoad) { firstLoad = false; rooms.length === 1 ? open(rooms[0].id) : show('rooms'); }
     }, e => { if (!me) return; if (firstLoad) { firstLoad = false; show('rooms'); } why(e, '채팅방을 불러오지 못했어요. 새로고침해 주세요.'); });
   }
-  function closeMenu(){ document.querySelector('.menu')?.remove(); }
+  function closeMenu(){ document.querySelector('.menu')?.remove(); document.querySelector('.held')?.classList.remove('held'); }
   document.addEventListener('click', closeMenu);
   function drawRooms(){
     if (!rooms.length) return $('list').replaceChildren(el('p', 'hint', '아직 채팅방이 없어요. 오른쪽 위 말풍선(+) 버튼을 눌러 초대 코드를 만들거나 입력하세요.'));
@@ -510,7 +515,7 @@ async function main(){
     const res = await fetch(PUSH_URL + path, {method:'POST', keepalive:true, headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(body)});
     if (!res.ok) throw new Error(path + ' ' + res.status);
   }
-  const notify = rid => { if (PUSH_URL) api('/notify', {room:rid}).catch(e => console.error(e)); };
+  const notify = (rid, msg) => { if (PUSH_URL) api('/notify', {room:rid, msg}).catch(e => console.error(e)); };
   const localSub = async () => (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription()) || null;
   async function saveSub(sub){ await api('/sub', {endpoint:sub.endpoint}); try { localStorage.setItem('push', me.uid + sub.endpoint); } catch (e) {} }
   // 알림 주소가 바뀌었으면 다시 등록
@@ -593,7 +598,8 @@ async function main(){
       ln.append(m.deleted ? el('p', 'gone', '메시지가 삭제되었습니다') : m.image ? photo(d.id, m) : el('p', '', m.text));
       const wait = d.metadata.hasPendingWrites; ln.append(el('time', '', wait ? '전송 중' : clock(at)));
       if (mine && !m.deleted && !wait && m.createdAt.toMillis() > seen) { const n = el('span', 'unread', '1'); n.title = '아직 읽지 않음'; ln.append(n); }
-      if (mine && !m.deleted && !wait) { const x = el('button', 'icon more'); x.type = 'button'; x.innerHTML = DOTS; x.setAttribute('aria-label', '메시지 삭제'); x.title = '메시지 삭제'; x.onclick = () => remove(d.id, m); ln.append(x); }
+      if (mine && !m.deleted && !wait) { const x = el('button', 'icon more'); x.type = 'button'; x.innerHTML = DOTS; x.setAttribute('aria-label', '메시지 메뉴'); x.title = '메시지 메뉴'; x.onclick = ev => { ev.stopPropagation(); const b = x.getBoundingClientRect(); msgMenu(d.id, m, b.left, b.bottom, ln.firstChild); }; ln.append(x); }
+      if (!m.deleted) hold(ln.firstChild, d.id, m, wait);
       row.append(ln); out.push(row);
     });
     $('msgs').replaceChildren(...out); if (stick) toBottom();
@@ -610,6 +616,49 @@ async function main(){
     F.updateDoc(roomRef(r.id), {['seenAt.' + me.uid]:at}).catch(e => { console.error(e); if (e.code === 'permission-denied') toast('읽음 표시가 거부됐어요. Firebase에 최신 보안 규칙을 게시해 주세요.'); else marked = ''; });
   }
   $('memoX').addEventListener('click', () => { if (me && current) markRead(); });
+  // 메시지 메뉴: 길게 누르거나(폰) 우클릭(PC)
+  let holdTimer, heldNow = false;
+  const dropHold = () => clearTimeout(holdTimer);
+  function hold(b, id, m, wait){
+    let x = 0, y = 0;
+    b.onpointerdown = e => { dropHold(); if (e.button) return; x = e.clientX; y = e.clientY;
+      holdTimer = setTimeout(() => { if (getSelection().toString()) return; heldNow = true; msgMenu(id, m, x, y, b, wait); }, 450); };
+    b.onpointermove = e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) dropHold(); };
+    b.onpointerup = b.onpointercancel = b.onpointerleave = dropHold;
+    b.oncontextmenu = e => { if (getSelection().toString()) return; e.preventDefault(); dropHold(); if (!$('msgMenu')) msgMenu(id, m, e.clientX, e.clientY, b, wait); };
+  }
+  // 길게 누른 뒤 손을 뗄 때 생기는 클릭은 무시 (메뉴가 바로 닫히거나 사진이 열리지 않게)
+  document.addEventListener('pointerdown', () => { heldNow = false; }, true);
+  document.addEventListener('click', e => { if (heldNow) { heldNow = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+  $('msgs').addEventListener('scroll', () => { dropHold(); if ($('msgMenu')) closeMenu(); });
+  function msgMenu(id, m, x, y, bubble, wait){
+    closeMenu(); bubble.classList.add('held');
+    const menu = el('div', 'menu'); menu.id = 'msgMenu';
+    const add = (t, f, c) => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; menu.append(b); };
+    const src = () => photos.get(id)?.querySelector('img')?.src;
+    if (m.image) { if (src()) { add('사진 복사', () => copyPhoto(src())); add('사진 저장', () => savePhoto(src())); } }
+    else add('복사', async () => { try { await navigator.clipboard.writeText(m.text); toast('메시지를 복사했어요.'); } catch (e) { console.error(e); toast('복사하지 못했어요. 다시 시도해 주세요.'); } });
+    if (m.uid === me.uid && !wait) add('삭제', () => remove(id, m), 'del');
+    if (!menu.children.length) return closeMenu();
+    $('app').append(menu);
+    const a = $('app').getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = Math.max(8, Math.min(x - a.left, a.width - w - 8)) + 'px';
+    menu.style.top = Math.max(8, y - a.top + 8 + h > a.height - 8 ? y - a.top - h - 8 : y - a.top + 8) + 'px';
+  }
+  const toFile = data => new File([Uint8Array.from(atob(data.split(',')[1]), c => c.charCodeAt(0))], 'photo.jpg', {type:'image/jpeg'});
+  async function copyPhoto(data){
+    const png = (async () => { const i = new Image(); i.src = data; await i.decode(); const c = el('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d').drawImage(i, 0, 0); return new Promise(r => c.toBlob(r, 'image/png')); })();
+    try { await navigator.clipboard.write([new ClipboardItem({'image/png':png})]); toast('사진을 복사했어요.'); } catch (e) { console.error(e); toast('이 브라우저에서는 사진을 복사할 수 없어요.'); }
+  }
+  async function savePhoto(data){
+    const file = toFile(data);
+    if (!matchMedia('(hover:hover)').matches && navigator.canShare?.({files:[file]})) {   // 아이폰: 공유 창의 "이미지 저장"
+      try { await navigator.share({files:[file]}); } catch (e) { if (e.name !== 'AbortError') { console.error(e); toast('사진을 저장하지 못했어요.'); } }
+      return;
+    }
+    const a = el('a'); a.href = URL.createObjectURL(file); a.download = 'photo.jpg'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
   async function remove(id, m){
     const rid = current;
     if (!await ask({title:'메시지를 삭제할까요?', text:'상대 화면에서도 "메시지가 삭제되었습니다"로 바뀌고, 되돌릴 수 없어요.', ok:'삭제'})) return;
@@ -627,9 +676,10 @@ async function main(){
     const text = $('text').value.trim(), rid = current; if (!text) return;
     $('text').value = ''; grow(); $('text').focus(); toBottom();
     const b = F.writeBatch(db);
-    b.set(F.doc(F.collection(db, 'rooms', rid, 'messages')), {uid:me.uid, text, createdAt:F.serverTimestamp()});
+    const ref = F.doc(F.collection(db, 'rooms', rid, 'messages'));
+    b.set(ref, {uid:me.uid, text, createdAt:F.serverTimestamp()});
     b.update(roomRef(rid), {lastText:text.slice(0, 80), lastAt:F.serverTimestamp()});
-    try { await b.commit(); notify(rid); }
+    try { await b.commit(); notify(rid, ref.id); }
     catch (e) { why(e, '전송하지 못했어요. 다시 시도해 주세요.'); if (current === rid && !$('text').value) { $('text').value = text; grow(); } }
   };
   $('pick').onclick = () => { picking = true; $('file').click(); };
@@ -655,7 +705,7 @@ async function main(){
       b.set(ref, {uid:me.uid, text:'', image, createdAt:F.serverTimestamp()});
       b.set(F.doc(db, 'rooms', rid, 'images', ref.id), {uid:me.uid, data:p.data});
       b.update(roomRef(rid), {lastText:'사진을 보냈습니다', lastAt:F.serverTimestamp()});
-      try { await b.commit(); notify(rid); } catch (e) { why(e, '사진을 보내지 못했어요. 다시 시도해 주세요.'); break; }
+      try { await b.commit(); notify(rid, ref.id); } catch (e) { why(e, '사진을 보내지 못했어요. 다시 시도해 주세요.'); break; }
     }
     $('pick').disabled = false;
   }
